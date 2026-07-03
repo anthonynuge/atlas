@@ -206,10 +206,10 @@ atlasd                                             ✅ daemon (foreground; CLI d
 atlas daemon start|stop|status                     ✅
 atlas watch add|rm|list <DIR> [--no-recursive]     ✅ incremental index feeds
 
-# Phase 3 (AI; requires daemon + Ollama)
-atlas ocr <PATH> [--full-parse]                    PaddleOCR / doc parser
-atlas name <PATH> [--apply]                        AI filename suggestion
-atlas classify <PATH>... [--move]                  taxonomy classification
+# Phase 3 (AI; needs Ollama on localhost for name/classify)
+atlas ocr <PATHS>... [--json]                      ✅ text/PDF-text; images via [ocr] command
+atlas name <PATH> [--apply] [-n N]                 ✅ AI filename suggestions (journaled apply)
+atlas classify <PATHS>... [--labels ..] [--move-to BASE] ✅ taxonomy classification + filing
 
 # Phase 4
 atlas search "<QUERY>" [--top N]                   semantic search
@@ -269,10 +269,15 @@ once. All AI callers go through `atlas-ai` traits (`TextModel`, `VisionModel`,
   CLI executes deterministic ops directly against SQLite (WAL +
   busy_timeout arbitrate brief overlap with the daemon); the IPC surface
   exists for the daemon's own features and future non-CLI clients.
-- **Phase 3 — Local AI (text):** Python worker (PaddleOCR; full document
-  parse), intelligent rename + AI filenames + classification via Ollama
-  (~7B, GPU). Suggestions are always previewed; applying them goes
-  through the journal.
+- **Phase 3 — Local AI, text (done):** `atlas-ai` crate with a
+  `TextModel` trait (Ollama impl, localhost-enforced, default
+  `qwen2.5:7b`), extraction pipeline (plain text / embedded PDF text
+  deterministic; image OCR via a configurable external command such as
+  tesseract or a PaddleOCR worker) cached in `extractions`, AI filename
+  suggestions with tolerant output parsing + strict sanitization, and
+  taxonomy classification persisted to `classifications` with optional
+  journaled filing (`--move-to`). Validated live against qwen2.5:7b.
+  Config: `<data_dir>/config.toml` (`[ai]`, `[ocr]`, `[taxonomy]`).
 - **Phase 4 — Search:** sentence-transformers embeddings → sqlite-vec,
   kept in sync by Phase 2 watchers; `atlas search` / `atlas similar`.
 - **Phase 5 — Vision:** VLM via Ollama for screenshot/image understanding;

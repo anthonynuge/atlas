@@ -1,0 +1,19 @@
+[package]
+name = "atlas-ai"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Atlas AI layer: local Ollama text models, content extraction, naming, classification. Swappable backends; localhost only."
+
+[dependencies]
+atlas-core = { path = "../atlas-core" }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+ureq = { workspace = true }
+lopdf = { workspace = true }
+infer = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

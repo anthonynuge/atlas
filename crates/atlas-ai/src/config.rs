@@ -1,0 +1,88 @@
+//! AI configuration from `<data_dir>/config.toml`. Absent file = defaults.
+//!
+//! ```toml
+//! [ai]
+//! ollama_url = "http://127.0.0.1:11434"
+//! model = "qwen2.5:7b"
+//! keep_alive = "30m"
+//!
+//! [ocr]
+//! # optional external OCR command for images; {path} is substituted.
+//! # command = "tesseract {path} stdout -l eng"
+//!
+//! [taxonomy]
+//! labels = ["invoices", "receipts", "contracts", "screenshots", "notes"]
+//! ```
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use atlas_core::{AtlasError, Result};
+
+pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
+pub const DEFAULT_MODEL: &str = "qwen2.5:7b";
+
+#[derive(Debug, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub ai: AiSection,
+    #[serde(default)]
+    pub ocr: OcrSection,
+    #[serde(default)]
+    pub taxonomy: TaxonomySection,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AiSection {
+    #[serde(default = "default_url")]
+    pub ollama_url: String,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default = "default_keep_alive")]
+    pub keep_alive: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct OcrSection {
+    /// External OCR command template for images; `{path}` is replaced.
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct TaxonomySection {
+    #[serde(default)]
+    pub labels: Vec<String>,
+}
+
+impl Default for AiSection {
+    fn default() -> Self {
+        Self {
+            ollama_url: default_url(),
+            model: default_model(),
+            keep_alive: default_keep_alive(),
+        }
+    }
+}
+
+fn default_url() -> String {
+    DEFAULT_OLLAMA_URL.into()
+}
+fn default_model() -> String {
+    DEFAULT_MODEL.into()
+}
+fn default_keep_alive() -> String {
+    "30m".into()
+}
+
+impl Config {
+    pub fn load(data_dir: &Path) -> Result<Self> {
+        let path = data_dir.join("config.toml");
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let text = std::fs::read_to_string(&path)?;
+        toml::from_str(&text)
+            .map_err(|e| AtlasError::Other(format!("{}: {e}", path.display())))
+    }
+}

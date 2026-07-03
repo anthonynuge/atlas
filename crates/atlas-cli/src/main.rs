@@ -106,6 +106,35 @@ enum Cmd {
         #[command(subcommand)]
         cmd: WatchCmd,
     },
+    /// Extract text from files (plain text, PDF text, image OCR).
+    Ocr {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Emit JSON objects instead of raw text.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Suggest AI-generated file names (local model via Ollama).
+    Name {
+        path: PathBuf,
+        /// Rename to the top suggestion (journaled; `atlas undo` reverts).
+        #[arg(long)]
+        apply: bool,
+        /// Number of suggestions.
+        #[arg(short = 'n', long, default_value_t = 3)]
+        count: usize,
+    },
+    /// Classify documents into your folder taxonomy (local model).
+    Classify {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Comma-separated labels (overrides [taxonomy] in config.toml).
+        #[arg(long)]
+        labels: Option<String>,
+        /// Move each file into <BASE>/<label>/ after classifying (journaled).
+        #[arg(long, value_name = "BASE")]
+        move_to: Option<PathBuf>,
+    },
     /// Check Atlas state: paths, database health, crash leftovers.
     Doctor,
 }
@@ -429,6 +458,114 @@ fn run() -> Result<ExitCode> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        Cmd::Ocr {
+            paths: targets,
+            json,
+        } => {
+            let cfg = atlas_ai::config::Config::load(&paths.data_dir)?;
+            let mut failed = false;
+            for path in &targets {
+                match atlas_ai::extract::text(&conn, &cfg.ocr, path) {
+                    Ok(extraction) => {
+                        if json {
+                            println!(
+                                "{}",
+                                serde_json::json!({
+                                    "path": path, "kind": extraction.kind,
+                                    "producer": extraction.producer, "text": extraction.content
+                                })
+                            );
+                        } else {
+                            if targets.len() > 1 {
+                                println!("==> {} <==", path.display());
+                            }
+                            println!("{}", extraction.content);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}: {e}", path.display());
+                        failed = true;
+                    }
+                }
+            }
+            Ok(exit(failed))
+        }
+        Cmd::Name { path, apply, count } => {
+            let (cfg, model) = ai_context(&paths)?;
+            let suggestions =
+                atlas_ai::naming::suggest(&model, &conn, &cfg.ocr, &path, count.max(1))?;
+            if apply {
+                let new_name = &suggestions[0];
+                let target = path.with_file_name(new_name);
+                let batch_id = journal::begin_batch(
+                    &conn,
+                    &format!("ai rename {}", path.display()),
+                )?;
+                let from = atlas_core::fsops::absolutize(&path)?;
+                locks::assert_unlocked(&conn, &from)?;
+                journal::journaled_move(&conn, &batch_id, 0, &from, &target)?;
+                journal::finish_batch(&conn, &batch_id)?;
+                println!("{} -> {new_name}", path.display());
+            } else {
+                for (i, s) in suggestions.iter().enumerate() {
+                    println!("{}. {s}", i + 1);
+                }
+                println!("(apply the top suggestion with --apply; undo with `atlas undo`)");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Classify {
+            paths: targets,
+            labels,
+            move_to,
+        } => {
+            let (cfg, model) = ai_context(&paths)?;
+            let labels: Vec<String> = match labels {
+                Some(s) => s
+                    .split(',')
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect(),
+                None => cfg.taxonomy.labels.clone(),
+            };
+            let mut failed = false;
+            let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
+            for path in &targets {
+                match atlas_ai::classify::classify(&model, &conn, &cfg.ocr, path, &labels) {
+                    Ok(c) => {
+                        println!("{}  {}", c.label, path.display());
+                        if let Some(base) = &move_to {
+                            let from = atlas_core::fsops::absolutize(path)?;
+                            let file_name = from.file_name().unwrap_or_default().to_os_string();
+                            moves.push((from, base.join(&c.label).join(file_name)));
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}: {e}", path.display());
+                        failed = true;
+                    }
+                }
+            }
+            if !moves.is_empty() {
+                let batch_id = journal::begin_batch(
+                    &conn,
+                    &format!("classify-move {} file(s)", moves.len()),
+                )?;
+                for (seq, (from, to)) in moves.iter().enumerate() {
+                    match locks::assert_unlocked(&conn, from)
+                        .and_then(|()| journal::journaled_move(&conn, &batch_id, seq as i64, from, to))
+                    {
+                        Ok(()) => println!("moved {} -> {}", from.display(), to.display()),
+                        Err(e) => {
+                            eprintln!("error: {}: {e}", from.display());
+                            failed = true;
+                        }
+                    }
+                }
+                journal::finish_batch(&conn, &batch_id)?;
+            }
+            Ok(exit(failed))
+        }
         Cmd::Daemon { cmd } => match cmd {
             DaemonCmd::Start => {
                 if ping(&paths) {
@@ -551,6 +688,20 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+/// Load AI config and a checked Ollama client (clear error if down).
+fn ai_context(
+    paths: &AtlasPaths,
+) -> Result<(atlas_ai::config::Config, atlas_ai::ollama::OllamaClient)> {
+    let cfg = atlas_ai::config::Config::load(&paths.data_dir)?;
+    let client = atlas_ai::ollama::OllamaClient::new(
+        &cfg.ai.ollama_url,
+        &cfg.ai.model,
+        &cfg.ai.keep_alive,
+    )?;
+    client.check()?;
+    Ok((cfg, client))
 }
 
 fn ping(paths: &AtlasPaths) -> bool {

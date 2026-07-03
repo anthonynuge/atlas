@@ -79,6 +79,26 @@ CREATE TABLE locks (
 );
 "#;
 
+/// Schema v3 (Phase 3): extracted text and AI classifications.
+const SQL_V3: &str = r#"
+CREATE TABLE extractions (
+    file_id    INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,               -- text | pdf_text | ocr | vlm_caption
+    content    TEXT NOT NULL,
+    model      TEXT,                        -- producing engine/model
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (file_id, kind)
+);
+
+CREATE TABLE classifications (
+    file_id    INTEGER PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+    label      TEXT NOT NULL,
+    confidence REAL,
+    model      TEXT,
+    created_at TEXT NOT NULL
+);
+"#;
+
 /// Open (creating if needed) the Atlas database and run migrations.
 pub fn open(paths: &AtlasPaths) -> Result<Connection> {
     let conn = Connection::open(&paths.db_path)?;
@@ -101,6 +121,10 @@ fn migrate(conn: &Connection) -> Result<()> {
     if version < 2 {
         conn.execute_batch(SQL_V2)?;
         conn.pragma_update(None, "user_version", 2)?;
+    }
+    if version < 3 {
+        conn.execute_batch(SQL_V3)?;
+        conn.pragma_update(None, "user_version", 3)?;
     }
     Ok(())
 }
