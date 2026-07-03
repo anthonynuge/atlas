@@ -7,11 +7,17 @@
 //! after. `atlas undo` replays the journal in reverse.
 
 pub mod db;
+pub mod dupes;
 pub mod error;
 pub mod fsops;
 pub mod hash;
+pub mod index;
 pub mod journal;
+pub mod locks;
+pub mod meta;
+pub mod organize;
 pub mod paths;
+pub mod rename;
 pub mod trash;
 
 pub use error::{AtlasError, Result};

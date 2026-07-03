@@ -14,7 +14,10 @@ use crate::error::{AtlasError, Result};
 use crate::fsops;
 use crate::hash::hash_file;
 use crate::journal::{self, OpType};
+use crate::locks;
 use crate::paths::AtlasPaths;
+
+pub use crate::journal::ItemReport;
 
 #[derive(Debug)]
 pub struct TrashEntry {
@@ -25,14 +28,6 @@ pub struct TrashEntry {
     pub file_size: Option<i64>,
     pub is_dir: bool,
     pub trashed_at: String,
-}
-
-/// Per-item outcome of a multi-file command. Errors on one item do not
-/// abort the rest of the batch.
-#[derive(Debug)]
-pub struct ItemReport {
-    pub path: PathBuf,
-    pub outcome: std::result::Result<String, String>,
 }
 
 /// Move each target into the trash, journaled as one batch.
@@ -46,6 +41,7 @@ pub fn put(conn: &Connection, paths: &AtlasPaths, targets: &[PathBuf]) -> Result
             outcome: outcome.map_err(|e| e.to_string()),
         });
     }
+    journal::finish_batch(conn, &batch_id)?;
     Ok(reports)
 }
 
@@ -60,6 +56,7 @@ fn put_one(
     if !src.exists() {
         return Err(AtlasError::NotFound(src));
     }
+    locks::assert_unlocked(conn, &src)?;
     if src.starts_with(&paths.data_dir) {
         return Err(AtlasError::Other(format!(
             "refusing to trash atlas's own data directory contents: {}",
@@ -163,6 +160,7 @@ pub fn restore(conn: &Connection, paths: &AtlasPaths, ids: &[String]) -> Result<
             outcome: outcome.map_err(|e| e.to_string()),
         });
     }
+    journal::finish_batch(conn, &batch_id)?;
     Ok(reports)
 }
 

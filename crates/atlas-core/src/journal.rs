@@ -54,6 +54,14 @@ pub struct Operation {
     pub file_hash: Option<String>,
 }
 
+/// Per-item outcome of a multi-file command. Errors on one item do not
+/// abort the rest of the batch.
+#[derive(Debug)]
+pub struct ItemReport {
+    pub path: PathBuf,
+    pub outcome: std::result::Result<String, String>,
+}
+
 #[derive(Debug)]
 pub struct BatchSummary {
     pub id: String,
@@ -120,6 +128,59 @@ pub fn mark_failed(conn: &Connection, op_id: i64) -> Result<()> {
         params![op_id],
     )?;
     Ok(())
+}
+
+/// Settle a batch after all its operations ran: batches where nothing
+/// actually succeeded become `failed` so `undo` never wastes a step on
+/// them.
+pub fn finish_batch(conn: &Connection, batch_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE batches SET status = CASE
+             WHEN EXISTS (SELECT 1 FROM operations WHERE batch_id = ?1 AND status = 'done')
+             THEN 'done' ELSE 'failed' END
+         WHERE id = ?1",
+        params![batch_id],
+    )?;
+    Ok(())
+}
+
+/// Journal and perform a plain move/rename: record `pending`, hash the
+/// source (files only), move, mark `done`. The standard path for every
+/// non-trash mutation (bulk rename, organize, future AI-applied renames).
+pub fn journaled_move(
+    conn: &Connection,
+    batch_id: &str,
+    seq: i64,
+    src: &Path,
+    dst: &Path,
+) -> Result<()> {
+    let (hash, size) = if src.is_file() {
+        let meta = std::fs::metadata(src)?;
+        (Some(hash_file(src)?), Some(meta.len()))
+    } else {
+        (None, None)
+    };
+    let op_id = record_pending(
+        conn,
+        batch_id,
+        seq,
+        OpType::Move,
+        src,
+        dst,
+        None,
+        hash.as_deref(),
+        size,
+    )?;
+    match crate::fsops::move_path(src, dst) {
+        Ok(()) => {
+            mark_done(conn, op_id)?;
+            Ok(())
+        }
+        Err(e) => {
+            mark_failed(conn, op_id)?;
+            Err(e)
+        }
+    }
 }
 
 /// Most recent batches, newest first.

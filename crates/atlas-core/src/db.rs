@@ -43,6 +43,42 @@ CREATE TABLE trash_entries (
 CREATE INDEX idx_trash_active ON trash_entries(restored_at) WHERE restored_at IS NULL;
 "#;
 
+/// Schema v2 (Phase 1/2): file index, extracted metadata, watches, locks.
+const SQL_V2: &str = r#"
+CREATE TABLE files (
+    id         INTEGER PRIMARY KEY,
+    path       TEXT NOT NULL UNIQUE,
+    size       INTEGER NOT NULL,
+    mtime      INTEGER NOT NULL,            -- unix seconds
+    blake3     TEXT,                        -- lazily computed, invalidated on size/mtime change
+    phash      TEXT,                        -- perceptual hash (images), base64
+    mime       TEXT,
+    indexed_at TEXT
+);
+CREATE INDEX idx_files_size   ON files(size);
+CREATE INDEX idx_files_blake3 ON files(blake3);
+
+CREATE TABLE file_metadata (
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    key     TEXT NOT NULL,
+    value   TEXT,
+    PRIMARY KEY (file_id, key)
+);
+
+CREATE TABLE watches (
+    id        INTEGER PRIMARY KEY,
+    root      TEXT NOT NULL UNIQUE,
+    recursive INTEGER NOT NULL DEFAULT 1,
+    enabled   INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE locks (
+    path        TEXT PRIMARY KEY,
+    holder      TEXT NOT NULL,
+    acquired_at TEXT NOT NULL
+);
+"#;
+
 /// Open (creating if needed) the Atlas database and run migrations.
 pub fn open(paths: &AtlasPaths) -> Result<Connection> {
     let conn = Connection::open(&paths.db_path)?;
@@ -58,6 +94,10 @@ fn migrate(conn: &Connection) -> Result<()> {
     if version < 1 {
         conn.execute_batch(SQL_V1)?;
         conn.pragma_update(None, "user_version", 1)?;
+    }
+    if version < 2 {
+        conn.execute_batch(SQL_V2)?;
+        conn.pragma_update(None, "user_version", 2)?;
     }
     Ok(())
 }

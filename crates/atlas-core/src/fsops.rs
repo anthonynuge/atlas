@@ -10,6 +10,17 @@ pub fn move_path(src: &Path, dst: &Path) -> Result<()> {
         return Err(AtlasError::NotFound(src.to_path_buf()));
     }
     if dst.exists() {
+        // On case-insensitive filesystems a case-only rename (A.txt ->
+        // a.txt) makes dst "exist" because it IS src; rename handles it.
+        let same_file = fs::canonicalize(src)
+            .ok()
+            .zip(fs::canonicalize(dst).ok())
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+        if same_file {
+            fs::rename(src, dst)?;
+            return Ok(());
+        }
         return Err(AtlasError::DestinationExists(dst.to_path_buf()));
     }
     if let Some(parent) = dst.parent() {

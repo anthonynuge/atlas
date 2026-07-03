@@ -14,6 +14,13 @@ time = { workspace = true }
 directories = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+regex = { workspace = true }
+walkdir = { workspace = true }
+infer = { workspace = true }
+kamadak-exif = { workspace = true }
+lopdf = { workspace = true }
+image = { workspace = true }
+image_hasher = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

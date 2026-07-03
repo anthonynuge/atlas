@@ -195,10 +195,11 @@ atlas history [-n N]                            ✅
 atlas doctor                                    ✅ health + crash detection
 
 # Phase 1
-atlas rename <PATTERN> <TEMPLATE> [--dry-run]      bulk regex/template rename
-atlas dupes <DIR>... [--delete-with trash]         size→hash dedup; phash images
-atlas meta <PATH> [--json]                         EXIF/PDF/ffprobe metadata
-atlas organize <DIR> --by ext|date|rule            rule-based filing (journaled)
+atlas rename <PATTERN> <TEMPLATE> <PATHS>... [--apply]  ✅ dry-run default; all-or-nothing batch
+atlas dupes <DIRS>... [--images] [--min-size N] [--json] ✅ size→BLAKE3; phash for images
+atlas meta <PATHS>... [--json]                     ✅ mime/EXIF/PDF/ffprobe; cached to db
+atlas organize <DIR> --by ext|date [--apply]       ✅ rule-based filing (journaled)
+atlas lock acquire|release|list <PATH>             ✅ advisory locks block atlas mutations
 
 # Phase 2
 atlasd [--foreground]                              daemon
@@ -253,10 +254,14 @@ once. All AI callers go through `atlas-ai` traits (`TextModel`, `VisionModel`,
   Atlas-managed trash, BLAKE3 hashing, doctor. Nothing else may mutate
   files until this is solid — delivered with integration tests covering
   trash→undo round-trips, tamper detection, and overwrite refusal.
-- **Phase 1 — Deterministic ops:** bulk rename (regex/template, dry-run
-  default output), duplicate detection (size bucket → BLAKE3; perceptual
-  hash for images), metadata extraction, rule-based organize, advisory
-  locks. All mutations journaled through the Phase 0 machinery.
+- **Phase 1 — Deterministic ops (done):** bulk rename (regex/template,
+  dry-run default, all-or-nothing on conflicts), duplicate detection
+  (size bucket → BLAKE3 with files-table caching; perceptual hash +
+  union-find clustering for images), metadata extraction (infer/EXIF/
+  lopdf/ffprobe-if-present, cached into `file_metadata`), rule-based
+  organize (by ext / by YYYY-MM), advisory locks that block Atlas
+  mutations of a path, its children, and sweeping ancestors. All
+  mutations journaled through the Phase 0 machinery.
 - **Phase 2 — Daemon + watch:** `atlasd`, IPC (named pipe/socket),
   `notify`-based watchers maintaining the `files` index incrementally,
   CLI becomes a thin client (with deterministic fallback when the daemon

@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
-use atlas_core::{db, hash, journal, trash, AtlasPaths};
+use atlas_core::{db, dupes, hash, journal, locks, meta, organize, rename, trash, AtlasPaths};
 
 #[derive(Parser)]
 #[command(
@@ -47,8 +47,80 @@ enum Cmd {
         #[arg(short = 'n', long, default_value_t = 20)]
         limit: usize,
     },
+    /// Bulk rename by regex + template. Dry-run by default; --apply executes.
+    Rename {
+        /// Regex matched against each file name (e.g. "IMG_(\d+)").
+        pattern: String,
+        /// Replacement template with capture groups (e.g. "photo-$1").
+        template: String,
+        /// Files, or directories whose direct children are considered.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Execute the plan (as one undoable batch).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Find duplicate files (exact; optionally near-duplicate images).
+    Dupes {
+        #[arg(required = true)]
+        dirs: Vec<PathBuf>,
+        /// Also group visually similar images (perceptual hash).
+        #[arg(long)]
+        images: bool,
+        /// Ignore files smaller than this many bytes.
+        #[arg(long, default_value_t = 1)]
+        min_size: u64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extract metadata (mime, EXIF, PDF info, media via ffprobe).
+    Meta {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Compact single-line JSON (default is pretty-printed).
+        #[arg(long)]
+        json: bool,
+    },
+    /// File a directory's children into subfolders. Dry-run by default.
+    Organize {
+        dir: PathBuf,
+        /// Grouping rule.
+        #[arg(long, value_enum)]
+        by: ByRule,
+        /// Execute the plan (as one undoable batch).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Advisory locks: protect paths from Atlas mutations.
+    Lock {
+        #[command(subcommand)]
+        cmd: LockCmd,
+    },
     /// Check Atlas state: paths, database health, crash leftovers.
     Doctor,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ByRule {
+    /// Into <ext>/ subfolders.
+    Ext,
+    /// Into YYYY-MM/ subfolders by modification time.
+    Date,
+}
+
+#[derive(Subcommand)]
+enum LockCmd {
+    /// Protect a path (and everything under it) from Atlas mutations.
+    Acquire {
+        path: PathBuf,
+        /// Who/why (shown when a mutation is blocked).
+        #[arg(long, default_value = "cli")]
+        holder: String,
+    },
+    /// Remove a lock.
+    Release { path: PathBuf },
+    /// Show all locks.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -178,6 +250,150 @@ fn run() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Rename {
+            pattern,
+            template,
+            paths: targets,
+            apply,
+        } => {
+            let plan = rename::plan(&pattern, &template, &targets)?;
+            for c in &plan.conflicts {
+                eprintln!("conflict: {c}");
+            }
+            if apply {
+                let reports = rename::apply(&conn, &plan)?;
+                Ok(print_reports(&reports))
+            } else {
+                for item in &plan.items {
+                    println!(
+                        "{} -> {}",
+                        item.from.display(),
+                        item.to.file_name().unwrap_or_default().to_string_lossy()
+                    );
+                }
+                println!(
+                    "dry run: {} rename(s), {} conflict(s), {} skipped — re-run with --apply",
+                    plan.items.len(),
+                    plan.conflicts.len(),
+                    plan.skipped
+                );
+                Ok(exit(!plan.conflicts.is_empty()))
+            }
+        }
+        Cmd::Dupes {
+            dirs,
+            images,
+            min_size,
+            json,
+        } => {
+            let report = dupes::scan(&conn, &dirs, min_size, images)?;
+            for e in &report.errors {
+                eprintln!("warning: {e}");
+            }
+            if json {
+                for g in &report.groups {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "kind": g.kind, "size": g.size, "hash": g.hash, "paths": g.paths
+                        })
+                    );
+                }
+            } else if report.groups.is_empty() {
+                println!("no duplicates found ({} file(s) scanned)", report.scanned);
+            } else {
+                for (i, g) in report.groups.iter().enumerate() {
+                    let label = match g.kind {
+                        "exact" => format!("exact, {} bytes each", g.size.unwrap_or(0)),
+                        _ => "visually similar".to_string(),
+                    };
+                    println!("group {} ({}, {} files):", i + 1, label, g.paths.len());
+                    for p in &g.paths {
+                        println!("  {}", p.display());
+                    }
+                }
+                println!(
+                    "{} group(s) across {} scanned file(s); free space with e.g. `atlas trash put <the copies you don't want>`",
+                    report.groups.len(),
+                    report.scanned
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Meta {
+            paths: targets,
+            json,
+        } => {
+            let mut failed = false;
+            for path in &targets {
+                match meta::extract(&conn, path) {
+                    Ok(value) => {
+                        if json {
+                            println!("{value}");
+                        } else {
+                            println!("{}", serde_json::to_string_pretty(&value)?);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}: {e}", path.display());
+                        failed = true;
+                    }
+                }
+            }
+            Ok(exit(failed))
+        }
+        Cmd::Organize { dir, by, apply } => {
+            let rule = match by {
+                ByRule::Ext => organize::Rule::Ext,
+                ByRule::Date => organize::Rule::Date,
+            };
+            let plan = organize::plan(&dir, rule)?;
+            for c in &plan.conflicts {
+                eprintln!("conflict: {c}");
+            }
+            if apply {
+                let reports = organize::apply(&conn, &dir, &plan)?;
+                Ok(print_reports(&reports))
+            } else {
+                for (from, to) in &plan.items {
+                    println!(
+                        "{} -> {}",
+                        from.file_name().unwrap_or_default().to_string_lossy(),
+                        to.strip_prefix(&dir).unwrap_or(to).display()
+                    );
+                }
+                println!(
+                    "dry run: {} move(s), {} conflict(s), {} skipped — re-run with --apply",
+                    plan.items.len(),
+                    plan.conflicts.len(),
+                    plan.skipped
+                );
+                Ok(exit(!plan.conflicts.is_empty()))
+            }
+        }
+        Cmd::Lock { cmd } => match cmd {
+            LockCmd::Acquire { path, holder } => {
+                locks::acquire(&conn, &path, &holder)?;
+                println!("locked {}", path.display());
+                Ok(ExitCode::SUCCESS)
+            }
+            LockCmd::Release { path } => {
+                locks::release(&conn, &path)?;
+                println!("released {}", path.display());
+                Ok(ExitCode::SUCCESS)
+            }
+            LockCmd::List => {
+                let all = locks::list(&conn)?;
+                if all.is_empty() {
+                    println!("no locks held");
+                } else {
+                    for l in all {
+                        println!("{}  {}  {}", l.acquired_at, l.holder, l.path.display());
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
         Cmd::Doctor => {
             println!("data dir : {}", paths.data_dir.display());
             println!("database : {}", paths.db_path.display());
