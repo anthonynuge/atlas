@@ -1,0 +1,20 @@
+[package]
+name = "atlas-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core library for Atlas: undo journal, trash management, hashing, and deterministic file operations."
+
+[dependencies]
+thiserror = { workspace = true }
+rusqlite = { workspace = true }
+blake3 = { workspace = true }
+uuid = { workspace = true }
+time = { workspace = true }
+directories = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+rusqlite = { workspace = true }
