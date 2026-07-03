@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/atlas-core", "crates/atlas-cli"]
+members = [
+    "crates/atlas-core",
+    "crates/atlas-cli",
+    "crates/atlas-ipc",
+    "crates/atlas-daemon",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -26,6 +31,8 @@ kamadak-exif = "0.6"
 lopdf = "0.36"
 image = "0.25"
 image_hasher = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+notify = "8"
 
 [profile.release]
 lto = "thin"

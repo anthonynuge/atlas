@@ -1,4 +1,8 @@
-# Atlas Daemon API (design — implemented in Phase 2)
+# Atlas Daemon API
+
+Status: deterministic methods, watch folders, and the pipe/socket
+transport are implemented. The HTTP listener and the job model
+(`job.*`, `ai.*`, `search.*`) arrive with Phases 3–4.
 
 The daemon (`atlasd`) owns long-lived state: watch folders, the file
 index, warm AI models (Ollama with `keep_alive: -1`, plus a supervised
@@ -13,9 +17,12 @@ VS Code) — are thin.
 | Windows | named pipe `\\.\pipe\atlas` | `http://127.0.0.1:7343` |
 | Linux   | `$XDG_RUNTIME_DIR/atlas.sock` | `http://127.0.0.1:7343` |
 
-- Protocol: newline-delimited JSON-RPC 2.0 over the pipe/socket. The HTTP
-  server exposes the same methods as `POST /rpc` and is bound to loopback
-  only. **No other network listeners, ever.**
+- Protocol: newline-delimited JSON-RPC 2.0 over the pipe/socket. The
+  (future) HTTP server exposes the same methods as `POST /rpc` and is
+  bound to loopback only. **No other network listeners, ever.**
+- The endpoint name embeds a hash of the data dir, so distinct data dirs
+  (e.g. test sandboxes) get distinct daemons: `\\.\pipe\atlas-<hash>` on
+  Windows, `<data_dir>/daemon.sock` on Unix.
 - Single-user: pipe/socket created with owner-only permissions.
 - Versioning: `status` returns `{proto: 1, version: "0.1.0"}`; clients
   check `proto` and refuse to talk across major bumps.

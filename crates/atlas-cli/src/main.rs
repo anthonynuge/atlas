@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
-use atlas_core::{db, dupes, hash, journal, locks, meta, organize, rename, trash, AtlasPaths};
+use atlas_core::{db, dupes, hash, journal, locks, meta, organize, rename, trash, watch, AtlasPaths};
 
 #[derive(Parser)]
 #[command(
@@ -96,6 +96,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: LockCmd,
     },
+    /// Control the atlasd daemon (IPC server + watch folders).
+    Daemon {
+        #[command(subcommand)]
+        cmd: DaemonCmd,
+    },
+    /// Watch folders: keep the file index fresh via the daemon.
+    Watch {
+        #[command(subcommand)]
+        cmd: WatchCmd,
+    },
     /// Check Atlas state: paths, database health, crash leftovers.
     Doctor,
 }
@@ -106,6 +116,31 @@ enum ByRule {
     Ext,
     /// Into YYYY-MM/ subfolders by modification time.
     Date,
+}
+
+#[derive(Subcommand)]
+enum DaemonCmd {
+    /// Start atlasd in the background (no-op if already running).
+    Start,
+    /// Ask a running atlasd to shut down.
+    Stop,
+    /// Show daemon status (uptime, watches, indexed files).
+    Status,
+}
+
+#[derive(Subcommand)]
+enum WatchCmd {
+    /// Watch a directory; its files feed the index incrementally.
+    Add {
+        root: PathBuf,
+        /// Watch only the directory itself, not subdirectories.
+        #[arg(long)]
+        no_recursive: bool,
+    },
+    /// Stop watching a directory.
+    Rm { root: PathBuf },
+    /// List watched directories.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -394,6 +429,105 @@ fn run() -> Result<ExitCode> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        Cmd::Daemon { cmd } => match cmd {
+            DaemonCmd::Start => {
+                if ping(&paths) {
+                    println!("daemon already running");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                spawn_daemon(&paths)?;
+                for _ in 0..50 {
+                    if ping(&paths) {
+                        println!("daemon started");
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                eprintln!(
+                    "daemon did not come up; check {}",
+                    paths.data_dir.join("daemon.log").display()
+                );
+                Ok(ExitCode::FAILURE)
+            }
+            DaemonCmd::Stop => match atlas_ipc::Client::connect(&paths.data_dir) {
+                Ok(mut client) => {
+                    client
+                        .call("shutdown", serde_json::json!({}))?
+                        .map_err(anyhow::Error::msg)?;
+                    println!("daemon stopping");
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(_) => {
+                    println!("daemon not running");
+                    Ok(ExitCode::SUCCESS)
+                }
+            },
+            DaemonCmd::Status => match atlas_ipc::Client::connect(&paths.data_dir) {
+                Ok(mut client) => {
+                    let status = client
+                        .call("status", serde_json::json!({}))?
+                        .map_err(anyhow::Error::msg)?;
+                    println!("{}", serde_json::to_string_pretty(&status)?);
+                    Ok(ExitCode::SUCCESS)
+                }
+                Err(_) => {
+                    println!("daemon not running");
+                    Ok(ExitCode::FAILURE)
+                }
+            },
+        },
+        Cmd::Watch { cmd } => match cmd {
+            WatchCmd::Add { root, no_recursive } => {
+                // Prefer the daemon so watching starts immediately.
+                match atlas_ipc::Client::connect(&paths.data_dir) {
+                    Ok(mut client) => {
+                        client
+                            .call(
+                                "watch.add",
+                                serde_json::json!({ "root": root, "recursive": !no_recursive }),
+                            )?
+                            .map_err(anyhow::Error::msg)?;
+                        println!("watching {}", root.display());
+                    }
+                    Err(_) => {
+                        watch::add(&conn, &root, !no_recursive)?;
+                        println!(
+                            "registered {} (daemon not running; watching begins with `atlas daemon start`)",
+                            root.display()
+                        );
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+            WatchCmd::Rm { root } => {
+                match atlas_ipc::Client::connect(&paths.data_dir) {
+                    Ok(mut client) => {
+                        client
+                            .call("watch.rm", serde_json::json!({ "root": root }))?
+                            .map_err(anyhow::Error::msg)?;
+                    }
+                    Err(_) => watch::remove(&conn, &root)?,
+                }
+                println!("stopped watching {}", root.display());
+                Ok(ExitCode::SUCCESS)
+            }
+            WatchCmd::List => {
+                let watches = watch::list(&conn)?;
+                if watches.is_empty() {
+                    println!("no watched directories");
+                } else {
+                    for w in watches {
+                        println!(
+                            "{}  {}{}",
+                            w.root.display(),
+                            if w.recursive { "(recursive)" } else { "(flat)" },
+                            if w.enabled { "" } else { "  [disabled]" }
+                        );
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        },
         Cmd::Doctor => {
             println!("data dir : {}", paths.data_dir.display());
             println!("database : {}", paths.db_path.display());
@@ -417,6 +551,39 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn ping(paths: &AtlasPaths) -> bool {
+    atlas_ipc::Client::connect(&paths.data_dir)
+        .ok()
+        .and_then(|mut c| c.call("ping", serde_json::json!({})).ok())
+        .map(|r| r.is_ok())
+        .unwrap_or(false)
+}
+
+/// Spawn atlasd (found next to this executable) detached, logging to
+/// <data_dir>/daemon.log.
+fn spawn_daemon(paths: &AtlasPaths) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let atlasd = exe
+        .parent()
+        .map(|d| d.join(if cfg!(windows) { "atlasd.exe" } else { "atlasd" }))
+        .filter(|p| p.exists())
+        .ok_or_else(|| anyhow::anyhow!("atlasd binary not found next to {}", exe.display()))?;
+    let log = std::fs::File::create(paths.data_dir.join("daemon.log"))?;
+    let mut cmd = std::process::Command::new(atlasd);
+    cmd.env("ATLAS_DATA_DIR", &paths.data_dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: survives this console.
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    cmd.spawn()?;
+    Ok(())
 }
 
 fn print_reports(reports: &[trash::ItemReport]) -> ExitCode {

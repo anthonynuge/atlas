@@ -11,11 +11,12 @@ reversible with `atlas undo`. The only irreversible command is
 
 ## Status
 
-Phases 0–1 are implemented: undo journal, Atlas-managed trash, BLAKE3
+Phases 0–2 are implemented: undo journal, Atlas-managed trash, BLAKE3
 hashing, bulk rename, duplicate detection, metadata extraction,
-organize, advisory locks. See [docs/PLAN.md](docs/PLAN.md) for the full
-roadmap and [docs/DAEMON_API.md](docs/DAEMON_API.md) for the Phase 2
-daemon design.
+organize, advisory locks, and the `atlasd` daemon with IPC and watch
+folders feeding an incremental file index. See
+[docs/PLAN.md](docs/PLAN.md) for the roadmap and
+[docs/DAEMON_API.md](docs/DAEMON_API.md) for the IPC surface.
 
 ## Build
 
@@ -45,6 +46,10 @@ atlas dupes ~/Downloads --images        # exact dupes + similar images
 atlas meta report.pdf photo.jpg         # mime/EXIF/PDF/media metadata
 atlas organize ~/Downloads --by ext     # dry run; --apply files into ext/
 atlas lock acquire ~/taxes              # block atlas mutations under a path
+
+atlas daemon start                      # atlasd: IPC + watch folders
+atlas watch add ~/Downloads             # index new/changed files live
+atlas daemon status
 ```
 
 Data lives in `%APPDATA%\atlas\data` (Windows) / `~/.local/share/atlas`

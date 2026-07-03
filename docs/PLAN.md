@@ -202,9 +202,9 @@ atlas organize <DIR> --by ext|date [--apply]       ✅ rule-based filing (journa
 atlas lock acquire|release|list <PATH>             ✅ advisory locks block atlas mutations
 
 # Phase 2
-atlasd [--foreground]                              daemon
-atlas daemon start|stop|status
-atlas watch add|rm|list <DIR>                      incremental index feeds
+atlasd                                             ✅ daemon (foreground; CLI detaches it)
+atlas daemon start|stop|status                     ✅
+atlas watch add|rm|list <DIR> [--no-recursive]     ✅ incremental index feeds
 
 # Phase 3 (AI; requires daemon + Ollama)
 atlas ocr <PATH> [--full-parse]                    PaddleOCR / doc parser
@@ -262,10 +262,13 @@ once. All AI callers go through `atlas-ai` traits (`TextModel`, `VisionModel`,
   organize (by ext / by YYYY-MM), advisory locks that block Atlas
   mutations of a path, its children, and sweeping ancestors. All
   mutations journaled through the Phase 0 machinery.
-- **Phase 2 — Daemon + watch:** `atlasd`, IPC (named pipe/socket),
-  `notify`-based watchers maintaining the `files` index incrementally,
-  CLI becomes a thin client (with deterministic fallback when the daemon
-  is down).
+- **Phase 2 — Daemon + watch (done):** `atlasd` (tokio), newline-JSON-RPC
+  over named pipe/Unix socket with all deterministic methods, `notify`
+  watchers maintaining the `files` index incrementally, `atlas daemon
+  start|stop|status` + `atlas watch add|rm|list`. Concurrency note: the
+  CLI executes deterministic ops directly against SQLite (WAL +
+  busy_timeout arbitrate brief overlap with the daemon); the IPC surface
+  exists for the daemon's own features and future non-CLI clients.
 - **Phase 3 — Local AI (text):** Python worker (PaddleOCR; full document
   parse), intelligent rename + AI filenames + classification via Ollama
   (~7B, GPU). Suggestions are always previewed; applying them goes

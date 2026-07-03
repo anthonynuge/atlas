@@ -85,6 +85,9 @@ pub fn open(paths: &AtlasPaths) -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // CLI and daemon may briefly overlap; WAL + a generous busy timeout
+    // makes that safe without a coordination layer.
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
     migrate(&conn)?;
     Ok(conn)
 }

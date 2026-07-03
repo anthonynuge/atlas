@@ -19,6 +19,7 @@ pub mod organize;
 pub mod paths;
 pub mod rename;
 pub mod trash;
+pub mod watch;
 
 pub use error::{AtlasError, Result};
 pub use paths::AtlasPaths;

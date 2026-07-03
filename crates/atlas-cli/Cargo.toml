@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 atlas-core = { path = "../atlas-core" }
+atlas-ipc = { path = "../atlas-ipc" }
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }
