@@ -99,8 +99,43 @@ CREATE TABLE classifications (
 );
 "#;
 
+/// Schema v4 (Phase 4): text chunks for semantic search. The vec0
+/// virtual table is created lazily by the search layer because its
+/// dimension depends on the configured embedding model.
+const SQL_V4: &str = r#"
+CREATE TABLE chunks (
+    id      INTEGER PRIMARY KEY,
+    file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    source  TEXT NOT NULL,                  -- name | content
+    seq     INTEGER NOT NULL,
+    text    TEXT NOT NULL
+);
+CREATE INDEX idx_chunks_file ON chunks(file_id);
+
+CREATE TABLE search_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#;
+
+/// Register bundled SQLite extensions (sqlite-vec) exactly once, before
+/// any connection opens.
+fn register_extensions() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        type InitFn = unsafe extern "C" fn(
+            *mut rusqlite::ffi::sqlite3,
+            *mut *mut std::os::raw::c_char,
+            *const rusqlite::ffi::sqlite3_api_routines,
+        ) -> std::os::raw::c_int;
+        let init: InitFn = std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ());
+        rusqlite::ffi::sqlite3_auto_extension(Some(init));
+    });
+}
+
 /// Open (creating if needed) the Atlas database and run migrations.
 pub fn open(paths: &AtlasPaths) -> Result<Connection> {
+    register_extensions();
     let conn = Connection::open(&paths.db_path)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -125,6 +160,10 @@ fn migrate(conn: &Connection) -> Result<()> {
     if version < 3 {
         conn.execute_batch(SQL_V3)?;
         conn.pragma_update(None, "user_version", 3)?;
+    }
+    if version < 4 {
+        conn.execute_batch(SQL_V4)?;
+        conn.pragma_update(None, "user_version", 4)?;
     }
     Ok(())
 }

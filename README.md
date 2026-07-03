@@ -11,13 +11,13 @@ reversible with `atlas undo`. The only irreversible command is
 
 ## Status
 
-Phases 0–3 are implemented: undo journal, Atlas-managed trash, BLAKE3
+Phases 0–4 are implemented: undo journal, Atlas-managed trash, BLAKE3
 hashing, bulk rename, duplicate detection, metadata extraction,
 organize, advisory locks, the `atlasd` daemon with IPC and watch
-folders, and local AI (text extraction/OCR, AI filenames,
-classification via Ollama). See [docs/PLAN.md](docs/PLAN.md) for the
-roadmap and [docs/DAEMON_API.md](docs/DAEMON_API.md) for the IPC
-surface.
+folders, local AI (text extraction/OCR, AI filenames, classification),
+and semantic search over sqlite-vec. See [docs/PLAN.md](docs/PLAN.md)
+for the roadmap and [docs/DAEMON_API.md](docs/DAEMON_API.md) for the
+IPC surface.
 
 ## Build
 
@@ -56,14 +56,20 @@ atlas ocr scan.pdf                      # embedded text (images: see [ocr] confi
 atlas name untitled.txt                 # AI name suggestions (qwen2.5:7b default)
 atlas name untitled.txt --apply         # rename to top suggestion (undoable)
 atlas classify *.pdf --labels "invoices,receipts" --move-to ~/Documents
+
+atlas embed ~/Documents                 # build the semantic index
+atlas search "that pdf about the apartment deposit"
+atlas similar ~/Documents/carbonara.txt # nearest-neighbor files
 ```
 
 AI features need [Ollama](https://ollama.com) serving on localhost
-(`ollama pull qwen2.5:7b`). Optional `config.toml` in the data dir:
+(`ollama pull qwen2.5:7b nomic-embed-text`). Optional `config.toml` in
+the data dir:
 
 ```toml
 [ai]
 model = "qwen2.5:7b"        # any Ollama model
+embed_model = "nomic-embed-text"
 
 [ocr]
 # external image-OCR command; {path} is substituted

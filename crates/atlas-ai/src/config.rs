@@ -33,14 +33,22 @@ pub struct Config {
     pub taxonomy: TaxonomySection,
 }
 
+pub const DEFAULT_EMBED_MODEL: &str = "nomic-embed-text";
+
 #[derive(Debug, Deserialize)]
 pub struct AiSection {
     #[serde(default = "default_url")]
     pub ollama_url: String,
     #[serde(default = "default_model")]
     pub model: String,
+    #[serde(default = "default_embed_model")]
+    pub embed_model: String,
     #[serde(default = "default_keep_alive")]
     pub keep_alive: String,
+}
+
+fn default_embed_model() -> String {
+    DEFAULT_EMBED_MODEL.into()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -60,6 +68,7 @@ impl Default for AiSection {
         Self {
             ollama_url: default_url(),
             model: default_model(),
+            embed_model: default_embed_model(),
             keep_alive: default_keep_alive(),
         }
     }

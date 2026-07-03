@@ -135,6 +135,29 @@ enum Cmd {
         #[arg(long, value_name = "BASE")]
         move_to: Option<PathBuf>,
     },
+    /// Build/update the semantic search index for files or directories.
+    Embed {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Rebuild the index from scratch (required after changing the
+        /// embedding model).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Natural-language search over indexed files.
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Find files similar to a given (indexed) file.
+    Similar {
+        path: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+    },
     /// Check Atlas state: paths, database health, crash leftovers.
     Doctor,
 }
@@ -566,6 +589,56 @@ fn run() -> Result<ExitCode> {
             }
             Ok(exit(failed))
         }
+        Cmd::Embed {
+            paths: targets,
+            force,
+        } => {
+            let (cfg, embedder) = embed_context(&paths)?;
+            atlas_ai::search::ensure_ready(&conn, &embedder, force)?;
+            let report = atlas_ai::search::embed_paths(&conn, &embedder, &cfg.ocr, &targets)?;
+            for e in &report.errors {
+                eprintln!("skipped: {e}");
+            }
+            println!(
+                "indexed {} file(s), {} already current, {} skipped",
+                report.embedded,
+                report.skipped,
+                report.errors.len()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Search { query, top, json } => {
+            let (_cfg, embedder) = embed_context(&paths)?;
+            atlas_ai::search::ensure_ready(&conn, &embedder, false)?;
+            let hits = atlas_ai::search::search(&conn, &embedder, &query, top)?;
+            if hits.is_empty() {
+                println!("no matches (index files first with `atlas embed <dir>`)");
+            }
+            for h in hits {
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({ "path": h.path, "distance": h.score, "snippet": h.snippet })
+                    );
+                } else {
+                    println!("{:.3}  {}", h.score, h.path.display());
+                    println!("       {}", h.snippet);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Similar { path, top } => {
+            let (_cfg, embedder) = embed_context(&paths)?;
+            atlas_ai::search::ensure_ready(&conn, &embedder, false)?;
+            let hits = atlas_ai::search::similar(&conn, &path, top)?;
+            if hits.is_empty() {
+                println!("no similar files found");
+            }
+            for h in hits {
+                println!("{:.3}  {}", h.score, h.path.display());
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Cmd::Daemon { cmd } => match cmd {
             DaemonCmd::Start => {
                 if ping(&paths) {
@@ -702,6 +775,16 @@ fn ai_context(
     )?;
     client.check()?;
     Ok((cfg, client))
+}
+
+/// Load AI config and a ready Ollama embedder.
+fn embed_context(
+    paths: &AtlasPaths,
+) -> Result<(atlas_ai::config::Config, atlas_ai::ollama::OllamaEmbedder)> {
+    let cfg = atlas_ai::config::Config::load(&paths.data_dir)?;
+    let embedder =
+        atlas_ai::ollama::OllamaEmbedder::new(&cfg.ai.ollama_url, &cfg.ai.embed_model)?;
+    Ok((cfg, embedder))
 }
 
 fn ping(paths: &AtlasPaths) -> bool {

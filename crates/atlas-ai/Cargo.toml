@@ -14,6 +14,7 @@ toml = { workspace = true }
 ureq = { workspace = true }
 lopdf = { workspace = true }
 infer = { workspace = true }
+walkdir = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

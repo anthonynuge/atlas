@@ -21,6 +21,7 @@ kamadak-exif = { workspace = true }
 lopdf = { workspace = true }
 image = { workspace = true }
 image_hasher = { workspace = true }
+sqlite-vec = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

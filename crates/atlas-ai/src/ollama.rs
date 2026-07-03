@@ -80,3 +80,77 @@ impl TextModel for OllamaClient {
         format!("ollama:{}", self.model)
     }
 }
+
+/// Embeddings via Ollama's /api/embed (batch) endpoint.
+pub struct OllamaEmbedder {
+    base_url: String,
+    model: String,
+    dim: usize,
+}
+
+impl OllamaEmbedder {
+    /// Connects and embeds a probe string to learn the dimension.
+    pub fn new(base_url: &str, model: &str) -> Result<Self> {
+        let client = OllamaClient::new(base_url, model, "5m")?; // reuse URL validation
+        let mut me = Self {
+            base_url: client.base_url.clone(),
+            model: model.to_string(),
+            dim: 0,
+        };
+        let probe = me.embed_raw(&["dimension probe".to_string()])?;
+        me.dim = probe
+            .first()
+            .map(|v| v.len())
+            .filter(|d| *d > 0)
+            .ok_or_else(|| AtlasError::Other("embedding model returned no vector".into()))?;
+        Ok(me)
+    }
+
+    fn embed_raw(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let response = ureq::post(&format!("{}/api/embed", self.base_url))
+            .timeout(std::time::Duration::from_secs(300))
+            .send_json(json!({ "model": self.model, "input": texts }))
+            .map_err(|e| match e {
+                ureq::Error::Status(code, resp) => AtlasError::Other(format!(
+                    "ollama embed returned {code}: {} (is the model pulled? `ollama pull {}`)",
+                    resp.into_string().unwrap_or_default(),
+                    self.model
+                )),
+                other => AtlasError::Other(format!(
+                    "ollama not reachable at {} — start it with `ollama serve` ({other})",
+                    self.base_url
+                )),
+            })?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|e| AtlasError::Other(format!("bad ollama response: {e}")))?;
+        let embeddings = body
+            .get("embeddings")
+            .and_then(|e| e.as_array())
+            .ok_or_else(|| AtlasError::Other("ollama response missing `embeddings`".into()))?;
+        embeddings
+            .iter()
+            .map(|row| {
+                row.as_array()
+                    .map(|vals| {
+                        vals.iter()
+                            .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                            .collect()
+                    })
+                    .ok_or_else(|| AtlasError::Other("malformed embedding row".into()))
+            })
+            .collect()
+    }
+}
+
+impl crate::Embedder for OllamaEmbedder {
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        self.embed_raw(texts)
+    }
+    fn dim(&self) -> usize {
+        self.dim
+    }
+    fn id(&self) -> String {
+        format!("ollama:{}", self.model)
+    }
+}

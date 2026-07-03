@@ -36,6 +36,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 notify = "8"
 ureq = { version = "2", features = ["json"] }
 toml = "0.8"
+# Pinned alpha: sqlite-vec is pre-1.0; bump deliberately.
+sqlite-vec = "=0.1.6"
 
 [profile.release]
 lto = "thin"

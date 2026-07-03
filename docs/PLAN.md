@@ -212,8 +212,9 @@ atlas name <PATH> [--apply] [-n N]                 ✅ AI filename suggestions (
 atlas classify <PATHS>... [--labels ..] [--move-to BASE] ✅ taxonomy classification + filing
 
 # Phase 4
-atlas search "<QUERY>" [--top N]                   semantic search
-atlas similar <PATH>                               nearest-neighbor files
+atlas embed <PATHS|DIRS>... [--force]              ✅ build/update the vector index
+atlas search "<QUERY>" [--top N] [--json]          ✅ semantic search
+atlas similar <PATH> [--top N]                     ✅ nearest-neighbor files
 
 # Phase 5
 atlas describe <IMAGE>                             VLM screenshot/image summary
@@ -278,8 +279,14 @@ once. All AI callers go through `atlas-ai` traits (`TextModel`, `VisionModel`,
   taxonomy classification persisted to `classifications` with optional
   journaled filing (`--move-to`). Validated live against qwen2.5:7b.
   Config: `<data_dir>/config.toml` (`[ai]`, `[ocr]`, `[taxonomy]`).
-- **Phase 4 — Search:** sentence-transformers embeddings → sqlite-vec,
-  kept in sync by Phase 2 watchers; `atlas search` / `atlas similar`.
+- **Phase 4 — Search (done):** embeddings via Ollama `/api/embed`
+  (default `nomic-embed-text`, 768-dim; no Python needed) → sqlite-vec
+  (pinned =0.1.6), chunked text + always a file-name chunk so even
+  unextractable files are findable by name. `search_meta` pins
+  (model, dim) — switching models demands `atlas embed --force`.
+  Staleness via `files.embedded_mtime`; `atlas embed` is idempotent and
+  cheap to re-run (watch-driven auto-embed in the daemon is future
+  polish). Validated live with nomic-embed-text.
 - **Phase 5 — Vision:** VLM via Ollama for screenshot/image understanding;
   OCR-first routing (most screenshots are text); optional CLIP for
   image-to-image similarity.

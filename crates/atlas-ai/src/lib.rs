@@ -8,6 +8,7 @@ pub mod config;
 pub mod extract;
 pub mod naming;
 pub mod ollama;
+pub mod search;
 
 use atlas_core::Result;
 
@@ -16,5 +17,14 @@ pub trait TextModel {
     /// One-shot generation; implementations should use low temperature.
     fn generate(&self, system: &str, prompt: &str) -> Result<String>;
     /// Identifier recorded in the db (e.g. "ollama:qwen2.5:7b").
+    fn id(&self) -> String;
+}
+
+/// A local embedding model.
+pub trait Embedder {
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>>;
+    /// Vector dimension (e.g. 768 for nomic-embed-text).
+    fn dim(&self) -> usize;
+    /// Identifier recorded in search_meta; changing it forces a rebuild.
     fn id(&self) -> String;
 }
