@@ -9,6 +9,7 @@ pub mod extract;
 pub mod naming;
 pub mod ollama;
 pub mod search;
+pub mod vision;
 
 use atlas_core::Result;
 
@@ -17,6 +18,13 @@ pub trait TextModel {
     /// One-shot generation; implementations should use low temperature.
     fn generate(&self, system: &str, prompt: &str) -> Result<String>;
     /// Identifier recorded in the db (e.g. "ollama:qwen2.5:7b").
+    fn id(&self) -> String;
+}
+
+/// A local vision-language model.
+pub trait VisionModel {
+    /// Answer `prompt` about the image at `image_path`.
+    fn describe(&self, image_path: &std::path::Path, prompt: &str) -> Result<String>;
     fn id(&self) -> String;
 }
 

@@ -217,7 +217,7 @@ atlas search "<QUERY>" [--top N] [--json]          ✅ semantic search
 atlas similar <PATH> [--top N]                     ✅ nearest-neighbor files
 
 # Phase 5
-atlas describe <IMAGE>                             VLM screenshot/image summary
+atlas describe <IMAGES>... [--vlm]                 ✅ OCR-first screenshot/image understanding
 ```
 
 ## Daemon API (Phase 2 design, built later)
@@ -287,6 +287,13 @@ once. All AI callers go through `atlas-ai` traits (`TextModel`, `VisionModel`,
   Staleness via `files.embedded_mtime`; `atlas embed` is idempotent and
   cheap to re-run (watch-driven auto-embed in the daemon is future
   polish). Validated live with nomic-embed-text.
-- **Phase 5 — Vision:** VLM via Ollama for screenshot/image understanding;
-  OCR-first routing (most screenshots are text); optional CLIP for
-  image-to-image similarity.
+- **Phase 5 — Vision (done):** `VisionModel` trait + Ollama backend
+  (base64 images over /api/generate). OCR-first routing: a configured
+  [ocr] engine that yields ≥80 chars answers text-heavy screenshots
+  without touching the VLM; `--vlm` forces the model. Captions cached in
+  `extractions` as `vlm_caption` (and thereby embeddable/searchable).
+  Vision validation on this machine: gemma4:latest ignores images,
+  gemma4:e2b hallucinates — default is `qwen2.5vl:7b`, which correctly
+  described and transcribed the test image. Perceptual-hash similarity
+  for images shipped earlier in Phase 1 (`atlas dupes --images`); CLIP
+  image-to-image search remains optional future polish.

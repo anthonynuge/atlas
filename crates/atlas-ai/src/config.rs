@@ -34,6 +34,9 @@ pub struct Config {
 }
 
 pub const DEFAULT_EMBED_MODEL: &str = "nomic-embed-text";
+/// Validated on this hardware: gemma4 variants either ignore images or
+/// hallucinate; qwen2.5vl:7b describes and transcribes reliably.
+pub const DEFAULT_VISION_MODEL: &str = "qwen2.5vl:7b";
 
 #[derive(Debug, Deserialize)]
 pub struct AiSection {
@@ -43,12 +46,17 @@ pub struct AiSection {
     pub model: String,
     #[serde(default = "default_embed_model")]
     pub embed_model: String,
+    #[serde(default = "default_vision_model")]
+    pub vision_model: String,
     #[serde(default = "default_keep_alive")]
     pub keep_alive: String,
 }
 
 fn default_embed_model() -> String {
     DEFAULT_EMBED_MODEL.into()
+}
+fn default_vision_model() -> String {
+    DEFAULT_VISION_MODEL.into()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -69,6 +77,7 @@ impl Default for AiSection {
             ollama_url: default_url(),
             model: default_model(),
             embed_model: default_embed_model(),
+            vision_model: default_vision_model(),
             keep_alive: default_keep_alive(),
         }
     }

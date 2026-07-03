@@ -30,6 +30,10 @@ impl OllamaClient {
         })
     }
 
+    pub(crate) fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     /// Quick reachability probe with a clear, actionable error.
     pub fn check(&self) -> Result<()> {
         ureq::get(&format!("{}/api/version", self.base_url))

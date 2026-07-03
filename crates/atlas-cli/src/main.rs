@@ -158,6 +158,14 @@ enum Cmd {
         #[arg(long, default_value_t = 10)]
         top: usize,
     },
+    /// Describe an image/screenshot (OCR-first, local VLM fallback).
+    Describe {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Always use the vision model, even for text-heavy screenshots.
+        #[arg(long)]
+        vlm: bool,
+    },
     /// Check Atlas state: paths, database health, crash leftovers.
     Doctor,
 }
@@ -638,6 +646,34 @@ fn run() -> Result<ExitCode> {
                 println!("{:.3}  {}", h.score, h.path.display());
             }
             Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Describe {
+            paths: targets,
+            vlm,
+        } => {
+            let cfg = atlas_ai::config::Config::load(&paths.data_dir)?;
+            let vision = atlas_ai::vision::OllamaVision::new(
+                &cfg.ai.ollama_url,
+                &cfg.ai.vision_model,
+                &cfg.ai.keep_alive,
+            )?;
+            let mut failed = false;
+            for path in &targets {
+                match atlas_ai::vision::describe(&conn, &vision, &cfg.ocr, path, vlm) {
+                    Ok(d) => {
+                        if targets.len() > 1 {
+                            println!("==> {} <==", path.display());
+                        }
+                        println!("[{}]", d.source);
+                        println!("{}", d.text);
+                    }
+                    Err(e) => {
+                        eprintln!("error: {}: {e}", path.display());
+                        failed = true;
+                    }
+                }
+            }
+            Ok(exit(failed))
         }
         Cmd::Daemon { cmd } => match cmd {
             DaemonCmd::Start => {

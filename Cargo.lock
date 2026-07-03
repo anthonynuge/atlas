@@ -166,6 +166,7 @@ name = "atlas-ai"
 version = "0.1.0"
 dependencies = [
  "atlas-core",
+ "image",
  "infer",
  "lopdf",
  "rusqlite",
